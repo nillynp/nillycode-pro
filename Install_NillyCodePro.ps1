@@ -1,6 +1,6 @@
 ﻿# ============================================================================
 # NillyCode Pro — Universal Windows 10/11 Installer (Zero Admin · Multi-PC)
-# created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/
+# created by Nilly graphics — https://nillygraphics.com/
 # Registers 50+ Code, Web, Script & Text formats + Explorer Right-Click (HKCU)
 # ============================================================================
 param(
@@ -17,7 +17,7 @@ $srcPath = Join-Path $root 'desktop\NillyCodePro.cs'
 Write-Host ''
 Write-Host '  ============================================================' -ForegroundColor Cyan
 Write-Host '   NillyCode Pro — Εγκατάσταση & Σύνδεση 50+ Code/Text Formats' -ForegroundColor White
-Write-Host '   created by Nilly graphics (Sotiris Christos)' -ForegroundColor DarkGray
+Write-Host '   created by Nilly graphics' -ForegroundColor DarkGray
 Write-Host '   https://nillygraphics.com/' -ForegroundColor DarkGray
 Write-Host '  ============================================================' -ForegroundColor Cyan
 Write-Host ''
@@ -26,7 +26,8 @@ Write-Host ''
 Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 
 # 2. Auto-compile NillyCodePro.exe on any Windows 10/11 PC if missing or older than source
-$needBuild = (-not (Test-Path $exePath)) -or ((Test-Path $srcPath) -and ((Get-Item $srcPath).LastWriteTimeUtc -gt (Get-Item $exePath).LastWriteTimeUtc))
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'desktop') -Filter '*.cs' -File)
+$needBuild = !(Test-Path $exePath) -or @($sources | Where-Object { $_.LastWriteTimeUtc -gt (Get-Item $exePath).LastWriteTimeUtc }).Count -gt 0
 if ($needBuild) {
     $fxDir = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
     if (-not (Test-Path "$fxDir\csc.exe")) { $fxDir = 'C:\Windows\Microsoft.NET\Framework\v4.0.30319' }
@@ -34,11 +35,11 @@ if ($needBuild) {
     if (-not (Test-Path $csc)) { throw 'Δεν βρέθηκε ο .NET Framework 4.x C# compiler (csc.exe).' }
     Write-Host '  [1/3] Μεταγλώττιση NillyCodePro.exe (100% Native Windows Sublime-Style Host)...' -ForegroundColor Yellow
     $cscArgs = @(
-        '/nologo', '/target:winexe', '/optimize+', '/utf8output', "/out:$exePath",
-        '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll'
+        '/noconfig', '/nologo', '/target:winexe', '/optimize+', '/utf8output', "/out:$exePath",
+        '/r:System.dll', '/r:System.Core.dll', '/r:System.Security.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll'
     )
-    if (Test-Path $icoPath) { $cscArgs += "/win32icon:$icoPath" }
-    $cscArgs += $srcPath
+    if (Test-Path $icoPath) { $cscArgs += "/win32icon:$icoPath", "/resource:$icoPath,NillyCodePro.ico" }
+    foreach ($file in $sources) { $cscArgs += $file.FullName }
     & $csc @cscArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exePath)) {
         throw "Αποτυχία μεταγλώττισης NillyCodePro.exe (exit $LASTEXITCODE)"
@@ -73,7 +74,7 @@ Set-ItemProperty -Path "$appKey\shell\open\command" -Name '(Default)' -Value $op
 $capKey = 'HKCU:\Software\NillyGraphics\NillyCodePro\Capabilities'
 New-Item -Path "$capKey\FileAssociations" -Force | Out-Null
 Set-ItemProperty -Path $capKey -Name 'ApplicationName' -Value 'NillyCode Pro'
-Set-ItemProperty -Path $capKey -Name 'ApplicationDescription' -Value 'Ultra-Light Native Sublime-Style Code & Text Editor — created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/'
+Set-ItemProperty -Path $capKey -Name 'ApplicationDescription' -Value 'Ultra-Light Native Sublime-Style Code & Text Editor — created by Nilly graphics — https://nillygraphics.com/'
 
 $allExts = @(
     '.txt','.log','.md','.markdown','.csv','.tsv',
@@ -134,7 +135,7 @@ foreach ($lnkPath in @(
     $sc = $wsh.CreateShortcut($lnkPath)
     $sc.TargetPath = $exePath
     $sc.WorkingDirectory = $root
-    $sc.Description = 'NillyCode Pro — Sublime-Style Code & Text Editor | created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/'
+    $sc.Description = 'NillyCode Pro — Sublime-Style Code & Text Editor | created by Nilly graphics — https://nillygraphics.com/'
     if (Test-Path $icoPath) { $sc.IconLocation = "$icoPath,0" }
     $sc.Save()
 }

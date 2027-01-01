@@ -1,6 +1,6 @@
-// ============================================================================
+﻿// ============================================================================
 // NillyCode Pro — Ultra-Light Native Sublime-Style Code & Text Editor
-// created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/
+// created by Nilly graphics — https://nillygraphics.com/
 // Strictly C# 5 compatible (.NET Framework 4.x csc.exe — 0 external DLLs)
 // 100% Native Windows · ~90 KB EXE · ~20 MB RAM · 0 MB Background RAM
 // ============================================================================
@@ -22,12 +22,12 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("NillyCode Pro")]
-[assembly: AssemblyDescription("Ultra-Light Sublime-Style Code & Text Editor — created by Nilly graphics (Sotiris Christos)")]
-[assembly: AssemblyCompany("Nilly graphics (Sotiris Christos) — https://nillygraphics.com/")]
+[assembly: AssemblyDescription("Ultra-Light Sublime-Style Code & Text Editor — created by Nilly graphics")]
+[assembly: AssemblyCompany("Nilly graphics — https://nillygraphics.com/")]
 [assembly: AssemblyProduct("NillyCode Pro")]
-[assembly: AssemblyCopyright("Copyright (c) 2026 Nilly graphics (Sotiris Christos)")]
-[assembly: AssemblyVersion("1.1.5.0")]
-[assembly: AssemblyFileVersion("1.1.5.0")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Nilly graphics")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace NillyCodePro
 {
@@ -290,8 +290,23 @@ namespace NillyCodePro
             return t;
         }
 
+        public static EditorTheme Suite()
+        {
+            var t=Monokai();
+            t.Name="Nilly";
+            t.EditorBg=t.MenuBg=t.TabActiveBg=t.TabBarBg=Color.FromArgb(20,21,25);
+            t.GutterBg=t.MinimapBg=Color.FromArgb(24,26,31);
+            t.GutterActiveBg=t.SidebarSelBg=t.TabHoverBg=t.MenuHoverBg=Color.FromArgb(42,45,54);
+            t.SidebarBg=t.TabInactiveBg=t.StatusBarBg=Color.FromArgb(30,32,39);
+            t.BorderLine=t.TabBorder=t.MenuBorder=Color.FromArgb(55,60,72);
+            t.StatusBarFg=t.TabTextInactive=t.SidebarHeaderFg=Color.FromArgb(166,177,196);
+            t.SynComment=Color.FromArgb(144,155,172);
+            return t;
+        }
+
         public static EditorTheme ByName(string name)
         {
+            if(name=="Nilly")return Suite();
             if (string.Equals(name, "Mariana", StringComparison.OrdinalIgnoreCase)) return Mariana();
             if (string.Equals(name, "Light", StringComparison.OrdinalIgnoreCase)) return Light();
             return Monokai();
@@ -568,7 +583,7 @@ namespace NillyCodePro
 
         public DocTab()
         {
-            Title = "untitled";
+            Title = "Χωρίς τίτλο";
             Content = "";
             Language = "Plain Text";
             EncodingName = "UTF-8";
@@ -939,8 +954,9 @@ namespace NillyCodePro
 
         public void BeginSilentUpdate()
         {
-            if (_updateDepth == 0 && this.IsHandleCreated)
+            if (_updateDepth == 0)
             {
+                // Get the event mask from the live RichEdit handle, even on the first tab.
                 _savedEventMask = Native.SendMessage(this.Handle, Native.EM_GETEVENTMASK, IntPtr.Zero, IntPtr.Zero);
                 Native.SendMessage(this.Handle, Native.EM_SETEVENTMASK, IntPtr.Zero, IntPtr.Zero);
                 Native.SendMessage(this.Handle, Native.WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
@@ -1521,9 +1537,9 @@ namespace NillyCodePro
     // ========================================================================
     // 13. MAIN SUBLIME-STYLE WINDOW (MainForm)
     // ========================================================================
-    internal class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
-        private EditorTheme _theme = EditorTheme.Monokai();
+        private EditorTheme _theme = EditorTheme.Suite();
         private MenuStrip _menu;
         private Panel _sidebarPanel;
         private Label _sidebarHeader;
@@ -1570,17 +1586,20 @@ namespace NillyCodePro
         private Thread _ipcThread;
         private volatile bool _ipcRunning = true;
 
-        private static string ConfigDir
+        private string ConfigDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NillyCodePro"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NillyCodePro","profiles",_owner); }
         }
-        private static string SessionFile
+        private string SessionFile
         {
-            get { return Path.Combine(ConfigDir, "session.ini"); }
+            get { return Path.Combine(ConfigDir, "workspace.bin"); }
         }
 
-        public MainForm(string[] initialArgs)
+        public MainForm(string[] initialArgs) : this(initialArgs,null,false) {}
+        internal MainForm(string[] initialArgs, FileStream lease, bool ipc)
         {
+            _lease=lease;
+            if(lease!=null && NillyShellAI.AccountScope.CanPersist)_owner=NillyShellAI.AccountScope.Key;
             _fontFamily = PickBestMonoFont();
             this.Text = "NillyCode Pro";
             this.Size = new Size(1220, 780);
@@ -1598,7 +1617,7 @@ namespace NillyCodePro
             catch { }
 
             BuildUI();
-            LoadSession();
+            if(Member)LoadSession();
             ApplyTheme(_theme);
 
             // Open CLI files/folders passed in
@@ -1648,18 +1667,18 @@ namespace NillyCodePro
                 Native.TrimMemory();
             };
 
-            StartIpcServer();
+            if(ipc)StartIpcServer();
+            if(!openedFromArgs && _tabs.Count==1 && String.IsNullOrEmpty(ActiveTab.FilePath) && !_showSidebar)ShowStart();
         }
 
         private static string PickBestMonoFont()
         {
             string[] candidates = new string[] { "Cascadia Mono", "Cascadia Code", "Consolas", "Courier New" };
-            using (InstalledFontCollection ifc = new InstalledFontCollection())
-            {
-                HashSet<string> installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < ifc.Families.Length; i++) installed.Add(ifc.Families[i].Name);
-                for (int i = 0; i < candidates.Length; i++)
-                    if (installed.Contains(candidates[i])) return candidates[i];
+            foreach(var name in candidates) {
+                try {
+                    using(var family=new FontFamily(name))
+                        if(family.IsStyleAvailable(FontStyle.Regular))return name;
+                } catch(ArgumentException) { }
             }
             return "Consolas";
         }
@@ -1669,82 +1688,83 @@ namespace NillyCodePro
             // 1. Top MenuStrip
             _menu = new MenuStrip();
             _menu.Dock = DockStyle.Top;
-            _menu.Padding = new Padding(6, 2, 0, 2);
+            _menu.Padding = new Padding(9, 6, 0, 6);
             _menu.Font = new Font("Segoe UI", 9f);
 
-            ToolStripMenuItem mFile = new ToolStripMenuItem("File");
-            mFile.DropDownItems.Add(MakeItem("New File", "Ctrl+N", delegate { NewTab(); }));
-            mFile.DropDownItems.Add(MakeItem("Open File...", "Ctrl+O", delegate { PromptOpenFile(); }));
-            mFile.DropDownItems.Add(MakeItem("Open Folder...", "Ctrl+Shift+O", delegate { PromptOpenFolder(); }));
+            ToolStripMenuItem mFile = new ToolStripMenuItem("Αρχείο");
+            mFile.DropDownItems.Add(MakeItem("Νέο αρχείο", "Ctrl+N", delegate { NewTab(); }));
+            mFile.DropDownItems.Add(MakeItem("Άνοιγμα αρχείου…", "Ctrl+O", delegate { PromptOpenFile(); }));
+            mFile.DropDownItems.Add(MakeItem("Άνοιγμα φακέλου…", "Ctrl+Shift+O", delegate { PromptOpenFolder(); }));
             mFile.DropDownItems.Add(new ToolStripSeparator());
-            mFile.DropDownItems.Add(MakeItem("Save", "Ctrl+S", delegate { SaveActiveTab(false); }));
-            mFile.DropDownItems.Add(MakeItem("Save As...", "Ctrl+Shift+S", delegate { SaveActiveTab(true); }));
-            mFile.DropDownItems.Add(MakeItem("Save All", "Ctrl+Alt+S", delegate { SaveAllTabs(); }));
+            mFile.DropDownItems.Add(MakeItem("Αποθήκευση", "Ctrl+S", delegate { SaveActiveTab(false); }));
+            mFile.DropDownItems.Add(MakeItem("Αποθήκευση ως…", "Ctrl+Shift+S", delegate { SaveActiveTab(true); }));
+            mFile.DropDownItems.Add(MakeItem("Αποθήκευση όλων", "Ctrl+Alt+S", delegate { SaveAllTabs(); }));
             mFile.DropDownItems.Add(new ToolStripSeparator());
             string noteExe = FindSiblingExe("NillyNotePro", "NillyNotePro.exe");
             if (noteExe != null)
-                mFile.DropDownItems.Add(MakeItem("↗ Open in NillyNote Pro", "", delegate { SendActiveToNote(noteExe); }));
+                mFile.DropDownItems.Add(MakeItem("Άνοιγμα στο NillyNote Pro", "", delegate { SendActiveToNote(noteExe); }));
             string filesExe = FindSiblingExe("NillyFilesPro", "NillyFilesPro.exe");
             if (filesExe != null)
-                mFile.DropDownItems.Add(MakeItem("Reveal Folder in NillyFiles Pro", "", delegate { OpenActiveFolderInFiles(filesExe); }));
+                mFile.DropDownItems.Add(MakeItem("Προβολή στο NillyFiles Pro", "", delegate { OpenActiveFolderInFiles(filesExe); }));
             mFile.DropDownItems.Add(new ToolStripSeparator());
-            mFile.DropDownItems.Add(MakeItem("Close File", "Ctrl+W", delegate { CloseTab(_activeIdx); }));
-            mFile.DropDownItems.Add(MakeItem("Close All Files", "", delegate { CloseAllTabs(); }));
+            mFile.DropDownItems.Add(MakeItem("Κλείσιμο αρχείου", "Ctrl+W", delegate { CloseTab(_activeIdx); }));
+            mFile.DropDownItems.Add(MakeItem("Κλείσιμο όλων", "", delegate { CloseAllTabs(); }));
             mFile.DropDownItems.Add(new ToolStripSeparator());
-            mFile.DropDownItems.Add(MakeItem("Exit", "Alt+F4", delegate { this.Close(); }));
+            mFile.DropDownItems.Add(MakeItem("Έξοδος", "Alt+F4", delegate { this.Close(); }));
 
-            ToolStripMenuItem mEdit = new ToolStripMenuItem("Edit");
-            mEdit.DropDownItems.Add(MakeItem("Undo", "Ctrl+Z", delegate { if (_editor.CanUndo) _editor.Undo(); }));
-            mEdit.DropDownItems.Add(MakeItem("Redo", "Ctrl+Y", delegate { if (_editor.CanRedo) _editor.Redo(); }));
+            ToolStripMenuItem mEdit = new ToolStripMenuItem("Επεξεργασία");
+            mEdit.DropDownItems.Add(MakeItem("Αναίρεση", "Ctrl+Z", delegate { if (_editor.CanUndo) _editor.Undo(); }));
+            mEdit.DropDownItems.Add(MakeItem("Επανάληψη", "Ctrl+Y", delegate { if (_editor.CanRedo) _editor.Redo(); }));
             mEdit.DropDownItems.Add(new ToolStripSeparator());
-            mEdit.DropDownItems.Add(MakeItem("Cut", "Ctrl+X", delegate { _editor.Cut(); }));
-            mEdit.DropDownItems.Add(MakeItem("Copy", "Ctrl+C", delegate { _editor.Copy(); }));
-            mEdit.DropDownItems.Add(MakeItem("Paste (Plain Text)", "Ctrl+V", delegate { _editor.PastePlainText(); }));
+            mEdit.DropDownItems.Add(MakeItem("Αποκοπή", "Ctrl+X", delegate { _editor.Cut(); }));
+            mEdit.DropDownItems.Add(MakeItem("Αντιγραφή", "Ctrl+C", delegate { _editor.Copy(); }));
+            mEdit.DropDownItems.Add(MakeItem("Επικόλληση απλού κειμένου", "Ctrl+V", delegate { _editor.PastePlainText(); }));
             mEdit.DropDownItems.Add(new ToolStripSeparator());
-            mEdit.DropDownItems.Add(MakeItem("Toggle Line Comment", "Ctrl+/", delegate { ToggleLineComment(); }));
-            mEdit.DropDownItems.Add(MakeItem("Duplicate Line", "Ctrl+Shift+D", delegate { DuplicateCurrentLine(); }));
-            mEdit.DropDownItems.Add(MakeItem("Delete Line", "Ctrl+Shift+K", delegate { DeleteCurrentLine(); }));
-            mEdit.DropDownItems.Add(MakeItem("Move Line Up", "Alt+Up", delegate { MoveCurrentLine(-1); }));
-            mEdit.DropDownItems.Add(MakeItem("Move Line Down", "Alt+Down", delegate { MoveCurrentLine(1); }));
+            mEdit.DropDownItems.Add(MakeItem("Εναλλαγή σχολίου γραμμής", "Ctrl+/", delegate { ToggleLineComment(); }));
+            mEdit.DropDownItems.Add(MakeItem("Αντιγραφή γραμμής", "Ctrl+Shift+D", delegate { DuplicateCurrentLine(); }));
+            mEdit.DropDownItems.Add(MakeItem("Διαγραφή γραμμής", "Ctrl+Shift+K", delegate { DeleteCurrentLine(); }));
+            mEdit.DropDownItems.Add(MakeItem("Μετακίνηση πάνω", "Alt+Up", delegate { MoveCurrentLine(-1); }));
+            mEdit.DropDownItems.Add(MakeItem("Μετακίνηση κάτω", "Alt+Down", delegate { MoveCurrentLine(1); }));
             mEdit.DropDownItems.Add(new ToolStripSeparator());
-            mEdit.DropDownItems.Add(MakeItem("Sort Lines (A-Z)", "", delegate { SortLines(false); }));
-            mEdit.DropDownItems.Add(MakeItem("Remove Duplicate Lines", "", delegate { RemoveDuplicateLines(); }));
-            mEdit.DropDownItems.Add(MakeItem("Trim Trailing Whitespace", "", delegate { TrimTrailingWhitespace(); }));
+            mEdit.DropDownItems.Add(MakeItem("Ταξινόμηση γραμμών Α–Ω", "", delegate { SortLines(false); }));
+            mEdit.DropDownItems.Add(MakeItem("Αφαίρεση διπλών γραμμών", "", delegate { RemoveDuplicateLines(); }));
+            mEdit.DropDownItems.Add(MakeItem("Αφαίρεση κενών στο τέλος γραμμής", "", delegate { TrimTrailingWhitespace(); }));
 
-            ToolStripMenuItem mFind = new ToolStripMenuItem("Find");
-            mFind.DropDownItems.Add(MakeItem("Find...", "Ctrl+F", delegate { ShowFindBar(false); }));
-            mFind.DropDownItems.Add(MakeItem("Replace...", "Ctrl+H", delegate { ShowFindBar(true); }));
-            mFind.DropDownItems.Add(MakeItem("Find Next", "F3", delegate { FindNext(false); }));
-            mFind.DropDownItems.Add(MakeItem("Find Previous", "Shift+F3", delegate { FindNext(true); }));
+            ToolStripMenuItem mFind = new ToolStripMenuItem("Αναζήτηση");
+            mFind.DropDownItems.Add(MakeItem("Εύρεση…", "Ctrl+F", delegate { ShowFindBar(false); }));
+            mFind.DropDownItems.Add(MakeItem("Αντικατάσταση…", "Ctrl+H", delegate { ShowFindBar(true); }));
+            mFind.DropDownItems.Add(MakeItem("Εύρεση επόμενου", "F3", delegate { FindNext(false); }));
+            mFind.DropDownItems.Add(MakeItem("Εύρεση προηγούμενου", "Shift+F3", delegate { FindNext(true); }));
             mFind.DropDownItems.Add(new ToolStripSeparator());
-            mFind.DropDownItems.Add(MakeItem("Go to Line...", "Ctrl+G", delegate { PromptGoToLine(); }));
+            mFind.DropDownItems.Add(MakeItem("Μετάβαση σε γραμμή…", "Ctrl+G", delegate { PromptGoToLine(); }));
 
-            ToolStripMenuItem mView = new ToolStripMenuItem("View");
-            mView.DropDownItems.Add(MakeItem("Toggle Sidebar", "Ctrl+B", delegate { ToggleSidebar(); }));
-            mView.DropDownItems.Add(MakeItem("Toggle Minimap", "", delegate { ToggleMinimap(); }));
-            mView.DropDownItems.Add(MakeItem("Toggle Word Wrap", "Alt+Z", delegate { ToggleWordWrap(); }));
+            ToolStripMenuItem mView = new ToolStripMenuItem("Προβολή");
+            mView.DropDownItems.Add(MakeItem("Πλευρική στήλη", "Ctrl+B", delegate { ToggleSidebar(); }));
+            mView.DropDownItems.Add(MakeItem("Μικρογραφία κώδικα", "", delegate { ToggleMinimap(); }));
+            mView.DropDownItems.Add(MakeItem("Αναδίπλωση γραμμών", "Alt+Z", delegate { ToggleWordWrap(); }));
             mView.DropDownItems.Add(new ToolStripSeparator());
-            mView.DropDownItems.Add(MakeItem("Theme: Monokai (Sublime Classic)", "", delegate { ApplyTheme(EditorTheme.Monokai()); }));
-            mView.DropDownItems.Add(MakeItem("Theme: Mariana (Sublime 4 Dark)", "", delegate { ApplyTheme(EditorTheme.Mariana()); }));
-            mView.DropDownItems.Add(MakeItem("Theme: Light Paper", "", delegate { ApplyTheme(EditorTheme.Light()); }));
+            mView.DropDownItems.Add(MakeItem("Θέμα Nilly", "", delegate {ChooseTheme(EditorTheme.Suite());}));
+            mView.DropDownItems.Add(MakeItem("Θέμα Monokai", "", delegate { ChooseTheme(EditorTheme.Monokai()); }));
+            mView.DropDownItems.Add(MakeItem("Θέμα Mariana", "", delegate { ChooseTheme(EditorTheme.Mariana()); }));
+            mView.DropDownItems.Add(MakeItem("Θέμα Light Paper", "", delegate { ChooseTheme(EditorTheme.Light()); }));
             mView.DropDownItems.Add(new ToolStripSeparator());
-            mView.DropDownItems.Add(MakeItem("Zoom In", "Ctrl++", delegate { ChangeFontSize(1f); }));
-            mView.DropDownItems.Add(MakeItem("Zoom Out", "Ctrl+-", delegate { ChangeFontSize(-1f); }));
-            mView.DropDownItems.Add(MakeItem("Reset Zoom", "Ctrl+0", delegate { SetFontSize(10.5f); }));
+            mView.DropDownItems.Add(MakeItem("Μεγέθυνση", "Ctrl++", delegate { ChangeFontSize(1f); }));
+            mView.DropDownItems.Add(MakeItem("Σμίκρυνση", "Ctrl+-", delegate { ChangeFontSize(-1f); }));
+            mView.DropDownItems.Add(MakeItem("Επαναφορά μεγέθους", "Ctrl+0", delegate { SetFontSize(10.5f); }));
 
-            ToolStripMenuItem mTools = new ToolStripMenuItem("Tools");
-            mTools.DropDownItems.Add(MakeItem("Command Palette...", "Ctrl+Shift+P", delegate { ShowCommandPalette(); }));
+            ToolStripMenuItem mTools = new ToolStripMenuItem("Εργαλεία");
+            mTools.DropDownItems.Add(MakeItem("Παλέτα εντολών…", "Ctrl+Shift+P", delegate { ShowCommandPalette(); }));
             mTools.DropDownItems.Add(new ToolStripSeparator());
-            mTools.DropDownItems.Add(MakeItem("Format JSON (Pretty)", "", delegate { FormatActiveJson(false); }));
-            mTools.DropDownItems.Add(MakeItem("Minify JSON", "", delegate { FormatActiveJson(true); }));
+            mTools.DropDownItems.Add(MakeItem("Μορφοποίηση JSON", "", delegate { FormatActiveJson(false); }));
+            mTools.DropDownItems.Add(MakeItem("Συμπύκνωση JSON", "", delegate { FormatActiveJson(true); }));
             mTools.DropDownItems.Add(new ToolStripSeparator());
-            mTools.DropDownItems.Add(MakeItem("Compare Active Tab (Diff)...", "", delegate { ShowDiffPicker(); }));
-            mTools.DropDownItems.Add(MakeItem("Reveal File in Explorer", "", delegate { RevealActiveInExplorer(); }));
-            mTools.DropDownItems.Add(MakeItem("Open Terminal in Folder", "", delegate { OpenTerminalInFolder(); }));
+            mTools.DropDownItems.Add(MakeItem("Σύγκριση ενεργής καρτέλας…", "", delegate { ShowDiffPicker(); }));
+            mTools.DropDownItems.Add(MakeItem("Προβολή στην Εξερεύνηση", "", delegate { RevealActiveInExplorer(); }));
+            mTools.DropDownItems.Add(MakeItem("Άνοιγμα τερματικού στον φάκελο", "", delegate { OpenTerminalInFolder(); }));
 
-            ToolStripMenuItem mHelp = new ToolStripMenuItem("Help");
-            mHelp.DropDownItems.Add(MakeItem("About NillyCode Pro", "", delegate { ShowAbout(); }));
-            mHelp.DropDownItems.Add(MakeItem("Nilly graphics Website", "", delegate { try { Process.Start("https://nillygraphics.com/"); } catch { } }));
+            ToolStripMenuItem mHelp = new ToolStripMenuItem("Βοήθεια");
+            mHelp.DropDownItems.Add(MakeItem("Σχετικά με το NillyCode Pro", "", delegate { ShowAbout(); }));
+            mHelp.DropDownItems.Add(MakeItem("Ιστότοπος Nilly Graphics", "", delegate { try { Process.Start("https://nillygraphics.com/"); } catch { } }));
 
             _menu.Items.AddRange(new ToolStripItem[] { mFile, mEdit, mFind, mView, mTools, mHelp });
 
@@ -1783,7 +1803,7 @@ namespace NillyCodePro
             findRow.Height = 26;
 
             Label lF = new Label();
-            lF.Text = "Find:";
+            lF.Text = "Εύρεση";
             lF.Width = 56;
             lF.Dock = DockStyle.Left;
             lF.TextAlign = ContentAlignment.MiddleLeft;
@@ -1846,7 +1866,7 @@ namespace NillyCodePro
             _replaceRow.Visible = false;
 
             Label lR = new Label();
-            lR.Text = "Replace:";
+            lR.Text = "Με";
             lR.Width = 56;
             lR.Dock = DockStyle.Left;
             lR.TextAlign = ContentAlignment.MiddleLeft;
@@ -1863,8 +1883,8 @@ namespace NillyCodePro
                 else if (e.KeyCode == Keys.Escape) { HideFindBar(); e.SuppressKeyPress = true; }
             };
 
-            AkButton btnRep = MakeFlatButton("Replace", AkKind.Primary, AkIcon.None, 78, delegate { ReplaceOne(); });
-            AkButton btnRepAll = MakeFlatButton("Replace All", AkKind.Secondary, AkIcon.None, 88, delegate { ReplaceAll(); });
+            AkButton btnRep = MakeFlatButton("Αντικατάσταση", AkKind.Primary, AkIcon.None, 112, delegate { ReplaceOne(); });
+            AkButton btnRepAll = MakeFlatButton("Όλα", AkKind.Secondary, AkIcon.None, 62, delegate { ReplaceAll(); });
 
             _replaceRow.Controls.Add(btnRepAll);
             _replaceRow.Controls.Add(btnRep);
@@ -1883,7 +1903,7 @@ namespace NillyCodePro
             _sidebarHeader = new Label();
             _sidebarHeader.Dock = DockStyle.Top;
             _sidebarHeader.Height = 28;
-            _sidebarHeader.Text = "  FOLDERS  (Ctrl+Shift+O)";
+            _sidebarHeader.Text = "  ΦΑΚΕΛΟΙ  (Ctrl+Shift+O)";
             _sidebarHeader.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
             _sidebarHeader.TextAlign = ContentAlignment.MiddleLeft;
             _sidebarHeader.Cursor = Cursors.Hand;
@@ -1945,17 +1965,17 @@ namespace NillyCodePro
 
             // Editor right-click context menu
             ContextMenuStrip edMenu = new ContextMenuStrip();
-            edMenu.Items.Add(MakeItem("Undo", "Ctrl+Z", delegate { if (_editor.CanUndo) _editor.Undo(); }));
-            edMenu.Items.Add(MakeItem("Redo", "Ctrl+Y", delegate { if (_editor.CanRedo) _editor.Redo(); }));
+            edMenu.Items.Add(MakeItem("Αναίρεση", "Ctrl+Z", delegate { if (_editor.CanUndo) _editor.Undo(); }));
+            edMenu.Items.Add(MakeItem("Επανάληψη", "Ctrl+Y", delegate { if (_editor.CanRedo) _editor.Redo(); }));
             edMenu.Items.Add(new ToolStripSeparator());
-            edMenu.Items.Add(MakeItem("Cut", "Ctrl+X", delegate { _editor.Cut(); }));
-            edMenu.Items.Add(MakeItem("Copy", "Ctrl+C", delegate { _editor.Copy(); }));
-            edMenu.Items.Add(MakeItem("Paste (Plain Text)", "Ctrl+V", delegate { _editor.PastePlainText(); }));
-            edMenu.Items.Add(MakeItem("Select All", "Ctrl+A", delegate { _editor.SelectAll(); }));
+            edMenu.Items.Add(MakeItem("Αποκοπή", "Ctrl+X", delegate { _editor.Cut(); }));
+            edMenu.Items.Add(MakeItem("Αντιγραφή", "Ctrl+C", delegate { _editor.Copy(); }));
+            edMenu.Items.Add(MakeItem("Επικόλληση απλού κειμένου", "Ctrl+V", delegate { _editor.PastePlainText(); }));
+            edMenu.Items.Add(MakeItem("Επιλογή όλων", "Ctrl+A", delegate { _editor.SelectAll(); }));
             edMenu.Items.Add(new ToolStripSeparator());
-            edMenu.Items.Add(MakeItem("Toggle Comment", "Ctrl+/", delegate { ToggleLineComment(); }));
-            edMenu.Items.Add(MakeItem("Format JSON", "", delegate { FormatActiveJson(false); }));
-            edMenu.Items.Add(MakeItem("Command Palette...", "Ctrl+Shift+P", delegate { ShowCommandPalette(); }));
+            edMenu.Items.Add(MakeItem("Εναλλαγή σχολίου", "Ctrl+/", delegate { ToggleLineComment(); }));
+            edMenu.Items.Add(MakeItem("Μορφοποίηση JSON", "", delegate { FormatActiveJson(false); }));
+            edMenu.Items.Add(MakeItem("Παλέτα εντολών…", "Ctrl+Shift+P", delegate { ShowCommandPalette(); }));
             _editor.ContextMenuStrip = edMenu;
 
             _gutter = new LineNumberGutter();
@@ -1967,7 +1987,9 @@ namespace NillyCodePro
             _minimap.Editor = _editor;
             _minimap.Visible = _showMinimap;
 
-            _editorContainer.Controls.Add(_editor);
+            var surface=new Panel {Dock=DockStyle.Fill,Padding=new Padding(12,0,0,0)};
+            surface.Controls.Add(_editor);
+            _editorContainer.Controls.Add(surface);
             _editorContainer.Controls.Add(_gutter);
             _editorContainer.Controls.Add(_minimap);
 
@@ -1976,12 +1998,12 @@ namespace NillyCodePro
 
             // Tab right-click context menu
             _tabMenu = new ContextMenuStrip();
-            _tabMenu.Items.Add(MakeItem("Close Tab", "Ctrl+W", delegate { if (_contextTabIdx >= 0) CloseTab(_contextTabIdx); }));
-            _tabMenu.Items.Add(MakeItem("Close Other Tabs", "", delegate { CloseOtherTabs(_contextTabIdx); }));
+            _tabMenu.Items.Add(MakeItem("Κλείσιμο καρτέλας", "Ctrl+W", delegate { if (_contextTabIdx >= 0) CloseTab(_contextTabIdx); }));
+            _tabMenu.Items.Add(MakeItem("Κλείσιμο άλλων καρτελών", "", delegate { CloseOtherTabs(_contextTabIdx); }));
             _tabMenu.Items.Add(new ToolStripSeparator());
-            _tabMenu.Items.Add(MakeItem("Copy File Path", "", delegate { CopyTabPath(_contextTabIdx); }));
-            _tabMenu.Items.Add(MakeItem("Reveal in Explorer", "", delegate { RevealTabInExplorer(_contextTabIdx); }));
-            _tabMenu.Items.Add(MakeItem("Compare with Active Tab (Diff)", "", delegate { DiffWithTab(_contextTabIdx); }));
+            _tabMenu.Items.Add(MakeItem("Αντιγραφή διαδρομής", "", delegate { CopyTabPath(_contextTabIdx); }));
+            _tabMenu.Items.Add(MakeItem("Προβολή στην Εξερεύνηση", "", delegate { RevealTabInExplorer(_contextTabIdx); }));
+            _tabMenu.Items.Add(MakeItem("Σύγκριση με ενεργή καρτέλα", "", delegate { DiffWithTab(_contextTabIdx); }));
 
             // Dock order matters in WinForms!
             this.Controls.Add(_workPanel);
@@ -1989,6 +2011,8 @@ namespace NillyCodePro
             this.Controls.Add(_sidebarPanel);
             this.Controls.Add(_findBar);
             this.Controls.Add(_statusBar);
+            BuildSuiteBar();
+            this.Controls.Add(_suiteBar);
             this.Controls.Add(_menu);
             this.MainMenuStrip = _menu;
             this.Resize += delegate { UpdateResponsiveStatus(); };
@@ -1999,8 +2023,8 @@ namespace NillyCodePro
         {
             if (_lblInfo == null) return;
             int w = this.ClientSize.Width;
-            _lblInfo.Visible = (w >= 680);
-            _lblLineEnd.Visible = (w >= 540);
+            _lblInfo.Visible = !_welcome && w >= 680;
+            _lblLineEnd.Visible = !_welcome && w >= 540;
         }
 
         private static ToolStripMenuItem MakeItem(string text, string shortcutHint, Action onClick)
@@ -2043,6 +2067,7 @@ namespace NillyCodePro
         public void ApplyTheme(EditorTheme t)
         {
             _theme = t;
+            StyleSuite();
             this.BackColor = t.EditorBg;
             this.ForeColor = t.EditorFg;
             if (this.IsHandleCreated) Native.SetDarkTitleBar(this.Handle, t.IsDark);
@@ -2072,6 +2097,7 @@ namespace NillyCodePro
             _switchingTab = true;
             try
             {
+                _editor.Parent.BackColor=t.EditorBg;
                 _editor.BackColor = t.EditorBg;
                 _editor.ForeColor = t.EditorFg;
             }
@@ -2143,6 +2169,7 @@ namespace NillyCodePro
 
         public void NewTab()
         {
+            if(_welcome){HideStart();_editor.Focus();return;}
             DocTab d = new DocTab();
             _tabs.Add(d);
             SwitchToTab(_tabs.Count - 1);
@@ -2194,6 +2221,7 @@ namespace NillyCodePro
 
         public void SwitchToTab(int idx)
         {
+            HideStart();
             if (idx < 0 || idx >= _tabs.Count) return;
             if (idx == _activeIdx) return;
 
@@ -2207,14 +2235,17 @@ namespace NillyCodePro
 
                 _editor.BeginSilentUpdate();
                 _editor.SuspendUndo();
+                try {
                 _editor.Clear();
                 _editor.ForeColor = _theme.EditorFg;
                 _editor.Text = tab.Content ?? "";
                 _editor.SetTabWidthSpaces(4);
                 _editor.Select(Math.Min(tab.CaretPos, _editor.TextLength), 0);
                 _editor.ScrollToLine(tab.FirstVisibleLine);
-                _editor.ResumeUndo();
-                _editor.EndSilentUpdate();
+                } finally {
+                    _editor.ResumeUndo();
+                    _editor.EndSilentUpdate();
+                }
 
                 UpdateWindowTitle();
                 UpdateStatusBar();
@@ -2279,6 +2310,7 @@ namespace NillyCodePro
 
         public bool SaveActiveTab(bool saveAs)
         {
+            HideStart();
             DocTab tab = ActiveTab;
             if (tab == null) return false;
             SaveCurrentEditorStateToTab();
@@ -2384,7 +2416,6 @@ namespace NillyCodePro
                 }
 
                 _editor.Select(selStart, selLen);
-                _editor.SelectionColor = _theme.EditorFg;
             }
             finally
             {
@@ -2413,6 +2444,7 @@ namespace NillyCodePro
         // ====================================================================
         private void OnEditorTextChanged(object sender, EventArgs e)
         {
+            HideStart();
             if (_switchingTab) return;
             DocTab tab = ActiveTab;
             if (tab != null)
@@ -2682,6 +2714,7 @@ namespace NillyCodePro
         // ====================================================================
         private void ShowFindBar(bool withReplace)
         {
+            HideStart();
             _findBar.Visible = true;
             _replaceRow.Visible = withReplace;
             _findBar.Height = withReplace ? 66 : 36;
@@ -2716,7 +2749,7 @@ namespace NillyCodePro
             Regex rx = BuildFindRegex();
             if (rx == null) { _lblMatchCount.Text = ""; return; }
             MatchCollection mc = rx.Matches(_editor.Text);
-            _lblMatchCount.Text = mc.Count == 0 ? "No matches" : (mc.Count + " matches");
+            _lblMatchCount.Text = mc.Count == 0 ? "Κανένα εύρημα" : (mc.Count + " ευρήματα");
         }
 
         private void FindNext(bool backwards)
@@ -2724,7 +2757,7 @@ namespace NillyCodePro
             Regex rx = BuildFindRegex();
             if (rx == null) return;
             MatchCollection mc = rx.Matches(_editor.Text);
-            if (mc.Count == 0) { _lblMatchCount.Text = "No matches"; return; }
+            if (mc.Count == 0) { _lblMatchCount.Text = "Κανένα εύρημα"; return; }
 
             int curPos = backwards ? _editor.SelectionStart : (_editor.SelectionStart + _editor.SelectionLength);
             Match chosen = null;
@@ -2749,7 +2782,7 @@ namespace NillyCodePro
 
             _editor.Select(chosen.Index, chosen.Length);
             _editor.ScrollToCaret();
-            _lblMatchCount.Text = (chosenIdx + 1) + " of " + mc.Count;
+            _lblMatchCount.Text = (chosenIdx + 1) + " από " + mc.Count;
         }
 
         private void ReplaceOne()
@@ -2768,7 +2801,7 @@ namespace NillyCodePro
             int count = rx.Matches(_editor.Text).Count;
             if (count == 0) return;
             _editor.Text = rx.Replace(_editor.Text, _txtReplace.Text);
-            _lblMatchCount.Text = "Replaced " + count;
+            _lblMatchCount.Text = "Αλλαγές " + count;
             ScheduleHighlight();
         }
 
@@ -2876,6 +2909,7 @@ namespace NillyCodePro
 
         private void OpenFolderInSidebar(string folder)
         {
+            HideStart();
             if (!Directory.Exists(folder)) return;
             _openedFolder = Path.GetFullPath(folder);
             _showSidebar = true;
@@ -2999,33 +3033,34 @@ namespace NillyCodePro
         private void ShowCommandPalette()
         {
             List<PaletteCommand> cmds = new List<PaletteCommand>();
-            cmds.Add(new PaletteCommand("Theme: Monokai (Sublime Classic)", "", delegate { ApplyTheme(EditorTheme.Monokai()); }));
-            cmds.Add(new PaletteCommand("Theme: Mariana (Sublime 4 Dark)", "", delegate { ApplyTheme(EditorTheme.Mariana()); }));
-            cmds.Add(new PaletteCommand("Theme: Light Paper", "", delegate { ApplyTheme(EditorTheme.Light()); }));
-            cmds.Add(new PaletteCommand("Format JSON (Pretty Print)", "", delegate { FormatActiveJson(false); }));
-            cmds.Add(new PaletteCommand("Minify JSON", "", delegate { FormatActiveJson(true); }));
-            cmds.Add(new PaletteCommand("View: Toggle Sidebar", "Ctrl+B", delegate { ToggleSidebar(); }));
-            cmds.Add(new PaletteCommand("View: Toggle Minimap", "", delegate { ToggleMinimap(); }));
-            cmds.Add(new PaletteCommand("View: Toggle Word Wrap", "Alt+Z", delegate { ToggleWordWrap(); }));
-            cmds.Add(new PaletteCommand("File: Open Folder in Sidebar", "Ctrl+Shift+O", delegate { PromptOpenFolder(); }));
-            cmds.Add(new PaletteCommand("File: Save All", "Ctrl+Alt+S", delegate { SaveAllTabs(); }));
-            cmds.Add(new PaletteCommand("File: Reveal in Explorer", "", delegate { RevealActiveInExplorer(); }));
-            cmds.Add(new PaletteCommand("File: Copy Full Path", "", delegate { CopyTabPath(_activeIdx); }));
-            cmds.Add(new PaletteCommand("Tools: Open Terminal in Folder", "", delegate { OpenTerminalInFolder(); }));
-            cmds.Add(new PaletteCommand("Tools: Compare Active Tab (Diff)", "", delegate { ShowDiffPicker(); }));
-            cmds.Add(new PaletteCommand("Edit: Sort Lines (A -> Z)", "", delegate { SortLines(false); }));
-            cmds.Add(new PaletteCommand("Edit: Sort Lines (Z -> A)", "", delegate { SortLines(true); }));
-            cmds.Add(new PaletteCommand("Edit: Remove Duplicate Lines", "", delegate { RemoveDuplicateLines(); }));
-            cmds.Add(new PaletteCommand("Edit: Trim Trailing Whitespace", "", delegate { TrimTrailingWhitespace(); }));
-            cmds.Add(new PaletteCommand("Convert Case: UPPERCASE", "", delegate { TransformCase(0); }));
-            cmds.Add(new PaletteCommand("Convert Case: lowercase", "", delegate { TransformCase(1); }));
-            cmds.Add(new PaletteCommand("Convert Case: Title Case", "", delegate { TransformCase(2); }));
-            cmds.Add(new PaletteCommand("Go to Line...", "Ctrl+G", delegate { PromptGoToLine(); }));
+            cmds.Add(new PaletteCommand("Θέμα Nilly","",delegate {ChooseTheme(EditorTheme.Suite());}));
+            cmds.Add(new PaletteCommand("Θέμα Monokai", "", delegate { ChooseTheme(EditorTheme.Monokai()); }));
+            cmds.Add(new PaletteCommand("Θέμα Mariana", "", delegate { ChooseTheme(EditorTheme.Mariana()); }));
+            cmds.Add(new PaletteCommand("Θέμα Light Paper", "", delegate { ChooseTheme(EditorTheme.Light()); }));
+            cmds.Add(new PaletteCommand("Μορφοποίηση JSON", "", delegate { FormatActiveJson(false); }));
+            cmds.Add(new PaletteCommand("Συμπύκνωση JSON", "", delegate { FormatActiveJson(true); }));
+            cmds.Add(new PaletteCommand("Πλευρική στήλη", "Ctrl+B", delegate { ToggleSidebar(); }));
+            cmds.Add(new PaletteCommand("Μικρογραφία κώδικα", "", delegate { ToggleMinimap(); }));
+            cmds.Add(new PaletteCommand("Αναδίπλωση γραμμών", "Alt+Z", delegate { ToggleWordWrap(); }));
+            cmds.Add(new PaletteCommand("Άνοιγμα φακέλου", "Ctrl+Shift+O", delegate { PromptOpenFolder(); }));
+            cmds.Add(new PaletteCommand("Αποθήκευση όλων", "Ctrl+Alt+S", delegate { SaveAllTabs(); }));
+            cmds.Add(new PaletteCommand("Προβολή στην Εξερεύνηση", "", delegate { RevealActiveInExplorer(); }));
+            cmds.Add(new PaletteCommand("Αντιγραφή διαδρομής", "", delegate { CopyTabPath(_activeIdx); }));
+            cmds.Add(new PaletteCommand("Άνοιγμα τερματικού στον φάκελο", "", delegate { OpenTerminalInFolder(); }));
+            cmds.Add(new PaletteCommand("Σύγκριση ενεργής καρτέλας", "", delegate { ShowDiffPicker(); }));
+            cmds.Add(new PaletteCommand("Ταξινόμηση γραμμών Α–Ω", "", delegate { SortLines(false); }));
+            cmds.Add(new PaletteCommand("Ταξινόμηση γραμμών Ω–Α", "", delegate { SortLines(true); }));
+            cmds.Add(new PaletteCommand("Αφαίρεση διπλών γραμμών", "", delegate { RemoveDuplicateLines(); }));
+            cmds.Add(new PaletteCommand("Αφαίρεση κενών στο τέλος γραμμής", "", delegate { TrimTrailingWhitespace(); }));
+            cmds.Add(new PaletteCommand("Μετατροπή σε κεφαλαία", "", delegate { TransformCase(0); }));
+            cmds.Add(new PaletteCommand("Μετατροπή σε πεζά", "", delegate { TransformCase(1); }));
+            cmds.Add(new PaletteCommand("Κεφαλαίο αρχικό σε κάθε λέξη", "", delegate { TransformCase(2); }));
+            cmds.Add(new PaletteCommand("Μετάβαση σε γραμμή…", "Ctrl+G", delegate { PromptGoToLine(); }));
 
             for (int i = 0; i < SyntaxEngine.AllLanguages.Length; i++)
             {
                 string lang = SyntaxEngine.AllLanguages[i];
-                cmds.Add(new PaletteCommand("Set Syntax: " + lang, "", delegate { SetActiveLanguage(lang); }));
+                cmds.Add(new PaletteCommand("Σύνταξη · " + lang, "", delegate { SetActiveLanguage(lang); }));
             }
 
             CommandPaletteForm pal = new CommandPaletteForm(cmds, _theme, this);
@@ -3037,6 +3072,7 @@ namespace NillyCodePro
         // ====================================================================
         private void ToggleSidebar()
         {
+            HideStart();
             _showSidebar = !_showSidebar;
             _sidebarPanel.Visible = _showSidebar;
             _splitter.Visible = _showSidebar;
@@ -3167,9 +3203,9 @@ namespace NillyCodePro
             int line = _editor.GetLineFromCharIndex(pos);
             int lineStart = _editor.GetFirstCharIndexFromLine(line);
             int col = Math.Max(0, pos - lineStart) + 1;
-            string selStr = _editor.SelectionLength > 0 ? ("  (" + _editor.SelectionLength + " selected)") : "";
-            _lblPos.Text = "Line " + (line + 1) + ", Col " + col + selStr;
-            _lblInfo.Text = Math.Max(1, _editor.Lines.Length) + " lines  |  " + _editor.TextLength + " chars";
+            string selStr = _editor.SelectionLength > 0 ? ("  (" + _editor.SelectionLength + " επιλεγμένοι)") : "";
+            _lblPos.Text = "Γρ. " + (line + 1) + ", Στ. " + col + selStr;
+            _lblInfo.Text = Math.Max(1, _editor.Lines.Length) + " γραμμές  ·  " + _editor.TextLength + " χαρακτήρες";
             if (tab != null)
             {
                 _lblEncoding.Text = tab.EncodingName;
@@ -3186,7 +3222,7 @@ namespace NillyCodePro
                 "• 100% Native Windows (.NET 4.x · 0 External DLLs)\n" +
                 "• 15 Languages Syntax Highlighting · Minimap · Command Palette\n" +
                 "• 0 MB Background RAM · Zero Admin Portable\n\n" +
-                "created by Nilly graphics (Sotiris Christos)\n" +
+                "created by Nilly graphics\n" +
                 "https://nillygraphics.com/",
                 "About NillyCode Pro", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
@@ -3236,8 +3272,9 @@ namespace NillyCodePro
                     path = _tabs[_activeIdx].FilePath;
                 if (path == null)
                 {
-                    path = Path.Combine(Path.GetTempPath(), "NillyCode_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt");
-                    File.WriteAllText(path, _editor.Text ?? "", new UTF8Encoding(false));
+                    if(!SaveActiveTab(true))return;
+                    path=ActiveTab.FilePath;
+                    if(string.IsNullOrEmpty(path))return;
                 }
                 Process.Start(new ProcessStartInfo(noteExe, "\"" + path + "\"") { WorkingDirectory = Path.GetDirectoryName(noteExe), UseShellExecute = true });
             }
@@ -3262,11 +3299,11 @@ namespace NillyCodePro
         {
             try
             {
-                string suiteTheme = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"NillySuite\suite.theme");
+                string suiteTheme=ThemePath;
                 bool hasLocal = File.Exists(SessionFile);
                 if (hasLocal)
                 {
-                    string[] lines = File.ReadAllLines(SessionFile, Encoding.UTF8);
+                    string[] lines = ReadPrivateText(SessionFile).Split(new char[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
                     int active = 0;
                     for (int i = 0; i < lines.Length; i++)
                     {
@@ -3285,18 +3322,19 @@ namespace NillyCodePro
                     }
                     if (_tabs.Count > 0 && active >= 0 && active < _tabs.Count) SwitchToTab(active);
                 }
-                if (File.Exists(suiteTheme) && (!hasLocal || File.GetLastWriteTimeUtc(suiteTheme) > File.GetLastWriteTimeUtc(SessionFile)))
+                if (File.Exists(suiteTheme))
                 {
                     string s = File.ReadAllText(suiteTheme, Encoding.ASCII).Trim();
                     if (s.Equals("light", StringComparison.OrdinalIgnoreCase)) _theme = EditorTheme.ByName("Light");
-                    else if (s.Equals("dark", StringComparison.OrdinalIgnoreCase) && !_theme.IsDark) _theme = EditorTheme.ByName("Monokai");
+                    else if (s.Equals("dark", StringComparison.OrdinalIgnoreCase) && !_theme.IsDark) _theme = EditorTheme.Suite();
                 }
             }
-            catch { }
+            catch { _unreadable=true; }
         }
 
-        private void SaveSession()
+        private bool SaveSession()
         {
+            if(!Member || _unreadable)return false;
             try
             {
                 Directory.CreateDirectory(ConfigDir);
@@ -3307,32 +3345,29 @@ namespace NillyCodePro
                 lines.Add("WordWrap=" + (_wordWrap ? "1" : "0"));
                 lines.Add("Sidebar=" + (_showSidebar ? "1" : "0"));
                 if (!string.IsNullOrEmpty(_openedFolder)) lines.Add("Folder=" + _openedFolder);
-                lines.Add("ActiveIndex=" + _activeIdx);
-                for (int i = 0; i < _tabs.Count; i++)
-                    if (!string.IsNullOrEmpty(_tabs[i].FilePath) && File.Exists(_tabs[i].FilePath))
-                        lines.Add("Tab=" + _tabs[i].FilePath);
-                File.WriteAllLines(SessionFile, lines.ToArray(), Encoding.UTF8);
+                int active=0, saved=0;
+                for(int i=0;i<_tabs.Count;i++) {
+                    if(string.IsNullOrEmpty(_tabs[i].FilePath) || !File.Exists(_tabs[i].FilePath))continue;
+                    if(i==_activeIdx)active=saved;
+                    lines.Add("Tab="+_tabs[i].FilePath);
+                    saved++;
+                }
+                lines.Add("ActiveIndex="+active);
+                WritePrivate(SessionFile,Encoding.UTF8.GetBytes(string.Join("\n",lines.ToArray())));
+                return true;
             }
-            catch { }
+            catch {return false;}
         }
 
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
-            SaveCurrentEditorStateToTab();
-            for (int i = 0; i < _tabs.Count; i++)
-            {
-                if (_tabs[i].IsDirty)
-                {
-                    SwitchToTab(i);
-                    DialogResult res = MessageBox.Show(
-                        "Υπάρχουν μη αποθηκευμένες αλλαγές στο \"" + _tabs[i].Title + "\".\nΝα αποθηκευτούν πριν το κλείσιμο;",
-                        "NillyCode Pro", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                    if (res == DialogResult.Cancel) { e.Cancel = true; return; }
-                    if (res == DialogResult.Yes && !SaveActiveTab(false)) { e.Cancel = true; return; }
-                }
+            if(!ReloadProfile) {
+                SaveCurrentEditorStateToTab();
+                if(!ConfirmUnsaved()){e.Cancel=true;return;}
+                if(Member && !SaveSession())MessageBox.Show(this,"Οι ρυθμίσεις και η λίστα ανοιχτών αρχείων δεν αποθηκεύτηκαν.","NillyCode Pro");
             }
-            _ipcRunning = false;
-            SaveSession();
+            _ipcRunning=false;
+            _hlTimer.Dispose();
         }
 
         private static string GetPipeName()
@@ -3362,6 +3397,7 @@ namespace NillyCodePro
                                 {
                                     this.BeginInvoke((Action)delegate
                                     {
+                                        if(!Enabled || ReloadProfile || (_owner!="" && !Member))return;
                                         string[] paths = payload.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
                                         for (int i = 0; i < paths.Length; i++)
                                         {
@@ -3390,7 +3426,7 @@ namespace NillyCodePro
             {
                 using (NamedPipeClientStream client = new NamedPipeClientStream(".", GetPipeName(), PipeDirection.Out))
                 {
-                    client.Connect(250);
+                    client.Connect(1500);
                     using (StreamWriter sw = new StreamWriter(client, Encoding.UTF8))
                     {
                         if (args != null && args.Length > 0)
@@ -3439,7 +3475,19 @@ namespace NillyCodePro
                     if (MainForm.ForwardArgsToRunningInstance(args))
                         return 0;
                 }
-                Application.Run(SuiteUpdater.Attach(new MainForm(args), "nillycode-pro", "NillyCode-Pro", "Install_NillyCodePro.ps1"));
+                if(!createdNew)return 1;
+                bool reload;
+                do {
+                    FileStream lease=null;
+                    try {lease=NillyShellAI.AccountScope.Open(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),true);}
+                    catch(IOException){} catch(UnauthorizedAccessException){}
+                    using(lease)
+                    using(var form=new MainForm(args,lease,true)){
+                        Application.Run(SuiteUpdater.Attach(form,"nillycode-pro","NillyCode-Pro","Install_NillyCodePro.ps1"));
+                        reload=form.ReloadProfile;
+                        args=null;
+                    }
+                }while(reload);
             }
             return 0;
         }
